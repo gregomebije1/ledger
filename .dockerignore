@@ -1,0 +1,28 @@
+target/
+*.jar
+*.war
+build/
+
+# Maven local runtime files
+#.mvn/
+#mvnw
+#mvnw.cmd
+
+# Source Control Systems
+.git
+.gitignore
+.github/
+
+# Development Environment configurations
+.idea/
+*.iml
+.vscode/
+
+.classpath
+.project
+.settings/
+
+# Production Credentials and System logs
+.env
+*.log
+app.log

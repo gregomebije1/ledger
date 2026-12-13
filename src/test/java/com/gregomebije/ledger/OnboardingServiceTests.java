@@ -9,7 +9,7 @@ import com.gregomebije.ledger.model.UserTenant;
 import com.gregomebije.ledger.repository.TenantRepository;
 import com.gregomebije.ledger.repository.UserRepository;
 import com.gregomebije.ledger.repository.UserTenantRepository;
-import com.gregomebije.ledger.security.JwtProvider;
+import com.gregomebije.ledger.config.JwtProvider;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;

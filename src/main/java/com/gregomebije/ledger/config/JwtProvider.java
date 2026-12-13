@@ -1,4 +1,4 @@
-package com.gregomebije.ledger.security;
+package com.gregomebije.ledger.config;
 
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;

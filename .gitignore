@@ -3,6 +3,7 @@ README_OLD.md
 NOTES.md
 app.log
 app.log*
+.reloadtrigger
 HELP.md
 target/
 .mvn/wrapper/maven-wrapper.jar

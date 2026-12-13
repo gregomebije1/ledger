@@ -1,4 +1,4 @@
-package com.gregomebije.ledger.security;
+package com.gregomebije.ledger.config;
 
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -8,8 +8,11 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.filter.OncePerRequestFilter;
 import org.springframework.stereotype.Component;
+
 import java.io.IOException;
 import java.util.Collections;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import com.gregomebije.ledger.utility.TenantContext;
 
@@ -22,6 +25,7 @@ import com.gregomebije.ledger.utility.TenantContext;
 public class CustomJwtFilter extends OncePerRequestFilter {
 
     private final JwtProvider jwtProvider;
+    private final static Logger logger = LoggerFactory.getLogger(CustomJwtFilter.class);
 
     public CustomJwtFilter(JwtProvider jwtProvider) {
         this.jwtProvider = jwtProvider;
@@ -40,13 +44,10 @@ public class CustomJwtFilter extends OncePerRequestFilter {
                 String tenantId = jwtProvider.extractTenantId(token);
                 String email = jwtProvider.extractEmail(token);
 
-                // 1. Anchor context firmly within ThreadLocal space for this request thread duration
                 TenantContext.setTenantId(tenantId);
 
-                // 2. Authorize standard Spring Security lifecycle tracking mechanics
                 UsernamePasswordAuthenticationToken auth = new UsernamePasswordAuthenticationToken(
-                        email, null, Collections.emptyList()
-                );
+                        email, null, Collections.emptyList());
                 SecurityContextHolder.getContext().setAuthentication(auth);
             }
         }
@@ -54,7 +55,6 @@ public class CustomJwtFilter extends OncePerRequestFilter {
         try {
             filterChain.doFilter(request, response);
         } finally {
-            // CRITICAL SPREAD: Always clean out states on exit boundaries to prevent cross-request contamination
             TenantContext.clear();
         }
     }

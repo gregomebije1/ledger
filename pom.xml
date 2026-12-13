@@ -40,6 +40,15 @@
 			<artifactId>spring-boot-starter-validation</artifactId>
 		</dependency>
 
+
+         <!-- OpenAPI / Swagger UI -->
+       <dependency>
+           <groupId>org.springdoc</groupId>
+           <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+           <version>3.1.0</version>
+       </dependency>
+
+
 		<!-- Flyway -->
 		<dependency>
 			<groupId>org.springframework.boot</groupId>

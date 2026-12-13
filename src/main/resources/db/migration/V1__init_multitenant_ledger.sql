@@ -402,6 +402,7 @@ EXECUTE FUNCTION schedule_ledger_refresh();
 
 
 --=====================
+/*
 CREATE TABLE books (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(), 
     name TEXT UNIQUE NOT NULL);
@@ -539,3 +540,4 @@ $$;
 SELECT b.name AS book, a.code, l.sub_ref, l.debit, l.credit
 FROM journal_lines l JOIN accounts a ON a.id = l.account_id JOIN books b ON b.id = a.book_id
 WHERE l.entry_id IN (:e1, :e3) ORDER BY b.name, a.code;
+*/

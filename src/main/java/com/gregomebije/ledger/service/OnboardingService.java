@@ -1,9 +1,12 @@
 package com.gregomebije.ledger.service;
 
 import com.gregomebije.ledger.dto.Models.*;
-import com.gregomebije.ledger.security.JwtProvider;
+import com.gregomebije.ledger.config.JwtProvider;
 import com.gregomebije.ledger.model.*;
 import com.gregomebije.ledger.repository.*;
+
+import org.slf4j.Logger; 
+import org.slf4j.LoggerFactory;
 
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -19,6 +22,7 @@ public class OnboardingService {
     private final UserTenantRepository userTenantRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtProvider jwtProvider;
+    private static final Logger logger = LoggerFactory.getLogger(OnboardingService.class);
 
     public OnboardingService(TenantRepository tenantRepository, UserRepository userRepository, 
                              UserTenantRepository userTenantRepository,
@@ -74,6 +78,7 @@ public class OnboardingService {
         
         UserTenant userTenant = userTenantRepository.findByTenantIdAndEmail(request.tenantId(), request.email())
                 .orElseThrow(() -> new IllegalArgumentException("Invalid credentials or tenant mismatch."));
+        logger.info("OnboardingService:login: " + userTenant.getTenant().getId());
 
         if (!passwordEncoder.matches(request.password(), userTenant.getUser().getPasswordHash())) {
             throw new IllegalArgumentException("Invalid credentials or tenant mismatch.");

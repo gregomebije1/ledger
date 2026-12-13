@@ -1,4 +1,4 @@
-package com.gregomebije.ledger.security;
+package com.gregomebije.ledger.config;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -15,14 +15,15 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 public class SecurityConfig {
 
     private final CustomJwtFilter customJwtFilter;
-
+    private static final String[] SWAGGER_PATHS = {"/api-docs/**", "/v3/api-docs/**", "/swagger-ui/**"};
+    
     public SecurityConfig(CustomJwtFilter customJwtFilter) {
         this.customJwtFilter = customJwtFilter;
     }
 
     @Bean
     public PasswordEncoder passwordEncoder() {
-        return new BCryptPasswordEncoder(); // Cryptographic industry password hashing baseline
+        return new BCryptPasswordEncoder(); 
     }
 
     @Bean
@@ -32,8 +33,10 @@ public class SecurityConfig {
             .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .exceptionHandling(e -> e.authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
             .authorizeHttpRequests(auth -> auth
-                .requestMatchers("/api/v1/onboarding/**").permitAll() // Open boundaries for new registrations/logins
-                .anyRequest().authenticated() // All financial routes are secured via JWT checks
+                .requestMatchers("/api/v1/onboarding/**").permitAll() 
+                .requestMatchers("/api/v1/ledger/**").permitAll()
+                .requestMatchers(SWAGGER_PATHS).permitAll()
+                .anyRequest().authenticated() 
             )
             .addFilterBefore(customJwtFilter, UsernamePasswordAuthenticationFilter.class);
 

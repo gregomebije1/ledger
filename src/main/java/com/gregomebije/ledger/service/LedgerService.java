@@ -1,5 +1,8 @@
 package com.gregomebije.ledger.service;
 
+import org.slf4j.Logger; 
+import org.slf4j.LoggerFactory;
+
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -20,6 +23,7 @@ public class LedgerService {
     private final AccountRepository accountRepository;
     private final LedgerTransactionRepository transactionRepository;
     private final TenantRepository tenantRepository;
+    private static final Logger logger = LoggerFactory.getLogger(LedgerService.class);
 
     public LedgerService(LedgerValidator validator, 
         TenantRepository tenantRepository,
@@ -33,19 +37,19 @@ public class LedgerService {
 
     @Transactional
     public String createAccount(CreateAccountRequest dto) {
-        String currentTenant = TenantContext.getTenantId(); // Gather explicitly from request context container
+        String currentTenant = TenantContext.getTenantId(); 
+
+        //logger.info("Tenant Id: " + currentTenant);
 
         Tenant tenant = tenantRepository.findById(currentTenant).get();
         Account account = Account.builder()
-                .tenant(tenant) // Set explicitly
+                .tenant(tenant) 
                 .accountCode(dto.accountCode())
                 .name(dto.name())
                 .type(AccountType.valueOf(dto.type().toUpperCase()))
                 .currency(dto.currency())
                 .build();
         Account savedAccount = accountRepository.save(account);
-
-        //Todo: Handle if it already exists and idempotency
         return savedAccount.getId().toString();
     }
 

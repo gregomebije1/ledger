@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<-EOSQL
+  DO \$\$
+  BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${LEDGER_DB_USER}') THEN
+      CREATE ROLE ${LEDGER_DB_USER} LOGIN PASSWORD '${LEDGER_DB_PASSWORD}';
+    ELSE
+      ALTER ROLE ${LEDGER_DB_USER} WITH PASSWORD '${LEDGER_DB_PASSWORD}';
+    END IF;
+  END
+  \$\$;
+
+  SELECT 'CREATE DATABASE ${LEDGER_DB_NAME} OWNER ${LEDGER_DB_USER}'
+  WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '${LEDGER_DB_NAME}')\gexec
+EOSQL

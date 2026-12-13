@@ -2,7 +2,7 @@ package com.gregomebije.ledger;
 
 import com.gregomebije.ledger.controller.LedgerController;
 import com.gregomebije.ledger.exception.UnbalancedLedgerException;
-import com.gregomebije.ledger.security.JwtProvider;
+import com.gregomebije.ledger.config.JwtProvider;
 import com.gregomebije.ledger.service.LedgerService;
 import com.gregomebije.ledger.service.OnboardingService;
 import org.junit.jupiter.api.DisplayName;
