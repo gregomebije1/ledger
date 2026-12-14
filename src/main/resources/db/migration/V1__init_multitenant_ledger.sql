@@ -75,48 +75,33 @@ CREATE TABLE ledger_transactions (
 
     -- IDEMPOTENCY GUARD: Prevents duplicate processing from creating multiple entries
     idempotency_key VARCHAR(255) NOT NULL,
+    reversal_of UUID REFERENCES ledger_transactions(id),
     created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT uq_transactions_tenant_idempotency UNIQUE (tenant_id, idempotency_key)
 );
 
 -- Ledger Entries Table:  The transactional lines (Splits)
--- integer columns (minor units, e.g. cents). Each line is EITHER a debit OR a
--- credit, never both and never zero.
+-- integer columns (minor units, e.g. cents). Each line is EITHER a debit amount OR a
+-- credit amount, never both and never zero.
 CREATE TABLE ledger_entries (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     tenant_id VARCHAR(64) NOT NULL REFERENCES tenants(id) ON DELETE RESTRICT,
     transaction_id UUID NOT NULL REFERENCES ledger_transactions(id) ON DELETE RESTRICT,
     account_id UUID NOT NULL REFERENCES accounts(id) ON DELETE RESTRICT,
 
-    sub_ref VARCHAR(64),                                         -- wallet id or merchant id
+    sub_ref VARCHAR(64),       -- wallet id or merchant id
     -- MINOR UNITS REQUIREMENT: Stored as a signed integer (cents/pence). 
     -- Zero value is strictly rejected.
     debit  BIGINT NOT NULL DEFAULT 0 CHECK (debit  >= 0),
     credit BIGINT NOT NULL DEFAULT 0 CHECK (credit >= 0),
     created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
-    -- exactly one side is populated (this also replaces the old "amount <> 0")
     CONSTRAINT ck_entry_one_side CHECK (
         (debit > 0 AND credit = 0) OR (debit = 0 AND credit > 0)
     )
 );
 
-
--- account_holds
--- Reservations and their lifecycle
-
-
--- outbox_events
--- Events awaiting publication
-
-
--- account_balance_projection
--- Optional rebuildable balance cache
-
-
--- idempotency_records
--- Request fingerprint and original outcome
 
 -- ============================================================================
 -- 4. PRODUCTION-GRADE PERFORMANCE INDEXING
@@ -210,7 +195,7 @@ CREATE TRIGGER trg_immutable_transactions BEFORE UPDATE OR DELETE ON ledger_tran
 
 
 /*Calculating real-time account balances by scanning millions of rows using 
-SUM(amount) will quickly degrade database performance as your transaction 
+SUM(debit) or SUM(credit) will quickly degrade database performance as your transaction 
 history grows.To solve this, use an asynchronously refreshed Materialized View acting 
 as a high-performance cache layer, combined with a Snapshot Delta pattern 
 to calculate real-time values instantly.
@@ -317,6 +302,265 @@ END $$;
 CREATE TRIGGER trg_project_entry
 AFTER INSERT ON ledger_entries
 FOR EACH ROW EXECUTE FUNCTION apply_entry_to_projection();
+
+
+
+
+CREATE OR REPLACE FUNCTION fn_reverse(
+    p_tenant_id         VARCHAR(64),
+   -- p_account_id        UUID,
+    p_idem_key          VARCHAR(64),
+    p_original_idem_key VARCHAR(64),
+    p_memo              TEXT DEFAULT NULL
+)
+RETURNS TEXT
+LANGUAGE plpgsql AS $$
+DECLARE
+    v_orig_id     UUID;
+    v_orig_memo   TEXT;
+    v_orig_rev_of UUID;
+    v_new_tx_id   UUID;
+    v_line_count  INT;
+BEGIN
+    SELECT e.id, e.memo, e.reversal_of
+      INTO v_orig_id, v_orig_memo, v_orig_rev_of
+      FROM ledger_transactions e
+     WHERE e.tenant_id = p_tenant_id
+       AND e.idempotency_key = p_original_idem_key
+       AND EXISTS (
+           SELECT 1
+             FROM ledger_entries le
+            WHERE le.tenant_id = e.tenant_id
+              AND le.transaction_id = e.id
+              --AND le.account_id = p_account_id
+       );
+
+    IF NOT FOUND THEN
+        RETURN 'not_found';
+    END IF;
+
+    IF v_orig_rev_of IS NOT NULL THEN
+        RETURN 'cannot_reverse_reversal';
+    END IF;
+
+    INSERT INTO ledger_transactions (tenant_id, memo, idempotency_key, reversal_of)
+    VALUES (
+        p_tenant_id,
+        COALESCE(NULLIF(btrim(p_memo), ''), 'Reversal of ' || COALESCE(v_orig_memo, '')),
+        p_idem_key,
+        v_orig_id
+    )
+    ON CONFLICT DO NOTHING
+    RETURNING id INTO v_new_tx_id;
+
+    IF v_new_tx_id IS NULL THEN
+        RETURN 'already_reversed';
+    END IF;
+
+    INSERT INTO ledger_entries (tenant_id, transaction_id, account_id, sub_ref, debit, credit)
+    SELECT l.tenant_id, v_new_tx_id, l.account_id, l.sub_ref, l.credit, l.debit
+      FROM ledger_entries l
+     WHERE l.tenant_id = p_tenant_id
+       AND l.transaction_id = v_orig_id;
+
+    GET DIAGNOSTICS v_line_count = ROW_COUNT;
+    IF v_line_count = 0 THEN
+        RAISE EXCEPTION 'Original transaction % has no ledger entries', v_orig_id;
+    END IF;
+
+    RETURN 'posted';
+END;
+$$;
+
+
+
+CREATE OR REPLACE FUNCTION fn_get_transaction(
+    p_tenant_id VARCHAR(64),
+    p_entry_id  VARCHAR(255)
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+STABLE
+AS $$
+DECLARE
+    tx            ledger_transactions%ROWTYPE;
+    v_seq         BIGINT;
+    v_reversal_of VARCHAR(255);
+    v_lines       JSONB;
+BEGIN
+    -- 1. Fetch the transaction header
+    SELECT *
+      INTO tx
+      FROM ledger_transactions
+     WHERE tenant_id = p_tenant_id
+       AND idempotency_key = p_entry_id;
+
+    IF NOT FOUND THEN
+        RETURN NULL;
+    END IF;
+
+    -- 2. Compute its sequence number within the tenant
+    SELECT COUNT(*)
+      INTO v_seq
+      FROM ledger_transactions
+     WHERE tenant_id = p_tenant_id
+       AND (posted_at, created_at, id) <= (tx.posted_at, tx.created_at, tx.id);
+
+    -- 3. Look up the original entry_id if this is a reversal
+    IF tx.reversal_of IS NOT NULL THEN
+        SELECT idempotency_key
+          INTO v_reversal_of
+          FROM ledger_transactions
+         WHERE tenant_id = p_tenant_id
+           AND id = tx.reversal_of;
+    END IF;
+
+    -- 4. Build the entry lines array
+    SELECT COALESCE(jsonb_agg(line ORDER BY le.created_at, le.id), '[]'::jsonb)
+      INTO v_lines
+      FROM ledger_entries le
+      JOIN accounts a
+        ON a.id = le.account_id
+       AND a.tenant_id = le.tenant_id
+     CROSS JOIN LATERAL (
+         SELECT jsonb_strip_nulls(
+             jsonb_build_object(
+                 'account', a.account_code,
+                 'sub_ref', le.sub_ref,
+                 'debit',   NULLIF(le.debit, 0),
+                 'credit',  NULLIF(le.credit, 0)
+             )
+         ) AS line
+     ) item
+     WHERE le.tenant_id = p_tenant_id
+       AND le.transaction_id = tx.id;
+
+    -- 5. Assemble final JSON response
+    RETURN jsonb_build_object(
+        'entry_id',    tx.idempotency_key,
+        'memo',        tx.memo,
+        'seq',         v_seq,
+        'posted_at',   to_char(tx.posted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+        'reversal_of', v_reversal_of,
+        'lines',       v_lines
+    );
+END;
+$$;
+
+--select * from fn_get_transaction('string', 'f0000000-0000-0000-0000-000000000001');
+/*
+SELECT * FROM fn_reverse(
+    'string',
+    'f0000000-0000-0000-0000-00000000000c',
+    'f0000000-0000-0000-0000-000000000001',
+    'bank rejected the withdrawal');
+*/
+CREATE OR REPLACE FUNCTION fn_get_balance(
+    p_tenant_id  VARCHAR(64),
+    p_account_id VARCHAR(64),
+    p_sub_ref    VARCHAR(64) DEFAULT NULL,
+    p_as_of      TIMESTAMPTZ DEFAULT NULL
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+STABLE
+AS $$
+DECLARE
+    v_account_code VARCHAR(64);
+    v_normal_side  TEXT;
+    v_as_of_seq    BIGINT;
+    v_balance      BIGINT;
+BEGIN
+    -- 1. Resolve account_code and normal side by (tenant_id, id)
+    SELECT account_code,
+           CASE
+               WHEN type IN ('ASSET', 'EXPENSE') THEN 'debit'
+               ELSE 'credit'
+           END
+      INTO v_account_code, v_normal_side
+      FROM accounts
+     WHERE tenant_id = p_tenant_id
+       AND id = p_account_id::uuid;
+
+    IF NOT FOUND THEN
+        RETURN NULL;
+    END IF;
+
+    -- 2. Find latest sequence number for the tenant up to p_as_of
+    SELECT COUNT(*)
+      INTO v_as_of_seq
+      FROM ledger_transactions
+     WHERE tenant_id = p_tenant_id
+       AND (p_as_of IS NULL OR posted_at <= p_as_of);
+
+    -- 3. Sum entries on the account's normal side up to p_as_of
+    SELECT COALESCE(SUM(
+               CASE
+                   WHEN v_normal_side = 'debit' THEN le.debit - le.credit
+                   ELSE le.credit - le.debit
+               END
+           ), 0)
+      INTO v_balance
+      FROM ledger_entries le
+      JOIN ledger_transactions lt
+        ON lt.id = le.transaction_id
+       AND lt.tenant_id = le.tenant_id
+     WHERE le.tenant_id = p_tenant_id
+       AND le.account_id = p_account_id::uuid
+       AND (p_sub_ref IS NULL OR le.sub_ref = p_sub_ref)
+       AND (p_as_of IS NULL OR lt.posted_at <= p_as_of);
+
+    -- 4. Return exact JSON shape (omits sub_ref when NULL)
+    RETURN jsonb_strip_nulls(
+        jsonb_build_object(
+            'book',          p_tenant_id,
+            'account',       COALESCE(v_account_code, p_account_id::text),
+            'sub_ref',       p_sub_ref,
+            'balance',       v_balance,
+            'normal_side',   v_normal_side,
+            'as_of_seq',     v_as_of_seq,
+            'computed_from', 'ledger'
+        )
+    );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION fn_get_accounts(
+    p_tenant_id VARCHAR(64),
+    p_type      account_type DEFAULT NULL,
+    p_is_active BOOLEAN DEFAULT NULL
+)
+RETURNS JSONB
+LANGUAGE sql
+STABLE
+AS $$
+    SELECT COALESCE(
+        jsonb_agg(
+            jsonb_build_object(
+                'id',           a.id,
+                'tenant_id',    a.tenant_id,
+                'account_code', a.account_code,
+                'name',         a.name,
+                'type',         a.type,
+                'currency',     a.currency,
+                'is_active',    a.is_active,
+                'normal_side',  CASE
+                                    WHEN a.type IN ('ASSET', 'EXPENSE') THEN 'debit'
+                                    ELSE 'credit'
+                                END,
+                'created_at',   to_char(a.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+                'updated_at',   to_char(a.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+            )
+            ORDER BY a.account_code NULLS LAST, a.name
+        ),
+        '[]'::jsonb
+    )
+    FROM accounts a
+    WHERE a.tenant_id = p_tenant_id
+      AND (p_type IS NULL OR a.type = p_type)
+      AND (p_is_active IS NULL OR a.is_active = p_is_active);
+$$;
+
 
 /*
 SELECT tenant_id, account_id, SUM(debit), SUM(credit) FROM ledger_entries GROUP BY 1,2

@@ -13,8 +13,24 @@ import com.gregomebije.ledger.utility.TenantContext;
 import com.gregomebije.ledger.repository.AccountRepository;
 import com.gregomebije.ledger.repository.LedgerTransactionRepository; 
 import com.gregomebije.ledger.repository.TenantRepository;
+import com.gregomebije.ledger.repository.LedgerRepository;
+
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.UUID;
+import java.util.List;
+import java.time.Instant;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.UncheckedIOException;
+import java.sql.Types;
+
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.Optional;
+import org.springframework.http.HttpStatus;
 
 @Service
 public class LedgerService {
@@ -24,15 +40,18 @@ public class LedgerService {
     private final LedgerTransactionRepository transactionRepository;
     private final TenantRepository tenantRepository;
     private static final Logger logger = LoggerFactory.getLogger(LedgerService.class);
+    private final LedgerRepository ledgerRepository;
 
     public LedgerService(LedgerValidator validator, 
         TenantRepository tenantRepository,
         AccountRepository accountRepository, 
-        LedgerTransactionRepository transactionRepository) {
+        LedgerTransactionRepository transactionRepository,
+        LedgerRepository ledgerRepository) {
         this.validator = validator;
         this.tenantRepository = tenantRepository;
         this.accountRepository = accountRepository;
         this.transactionRepository = transactionRepository;
+        this.ledgerRepository = ledgerRepository;
     }
 
     @Transactional
@@ -95,5 +114,44 @@ public class LedgerService {
     public String postLedgerAndFail(String tenantId, CreateLedgerRequest request) {
         validator.validate(request.lines());
         throw new RuntimeException("Forced rollback for test");
+    }
+
+    @Transactional
+    public ReversalResponse reverse(String reverseIdemKey, ReversalRequest request) {
+        String result = ledgerRepository.reverse(
+            TenantContext.getTenantId(),
+            request.idempKey(),
+            reverseIdemKey, 
+            request.reason());
+        if (result.equalsIgnoreCase("not_found")) {
+           throw new RuntimeException("Idempotency not found: " + reverseIdemKey);
+        }
+        return new ReversalResponse(request.idempKey(), reverseIdemKey, result);
+    }
+
+   @Transactional(readOnly = true)
+    public TransactionResponse getTransactions(String entryId) {
+        return ledgerRepository.getTransactions( TenantContext.getTenantId(), entryId)
+            .orElseThrow(() -> new ResponseStatusException(
+                HttpStatus.NOT_FOUND,
+                "Transaction not found: " + entryId
+            ));
+    }
+
+    @Transactional(readOnly = true)
+    public BalanceResponse getBalance(String accountId, String subRef, Instant asOf) {
+        return ledgerRepository.getBalance( TenantContext.getTenantId(), accountId, subRef, asOf)
+            .orElseThrow(() -> new ResponseStatusException(
+                HttpStatus.NOT_FOUND,
+                "Account not found: " + accountId
+            ));
+    }
+
+    @Transactional(readOnly = true)
+    public List<AccountResponse> getAccounts(
+            String tenantId,
+            AccountResponse.AccountType type,
+            Boolean isActive) {
+        return ledgerRepository.getAccounts(tenantId, type, isActive);
     }
 }

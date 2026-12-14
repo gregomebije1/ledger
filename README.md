@@ -26,14 +26,13 @@ This project demonstrates work on:
 
 ### 1. Double-entry accounting - Every posted transaction balances
 
-Within each transaction and currency, total debits must equal total credits. A transaction must never commit with missing, partial, or unbalanced journal entries:
+Within each transaction and currency, total debits must equal total credits. A transaction must never commit with missing, partial, or unbalanced journal entries. A database deferred trigger is used to reject unbalanced transactions
 
 $$
 \forall c,\quad \sum \text{Debits}_{c} = \sum \text{Credits}_{c}
 $$
 where c = currency, otherwise, a USD debit could incorrectly balance against a GBP credit.
 
-- In this project, a database deferred trigger rejects an unbalanced transactionen.
 
 ### 2. Transactional integrity - A posting is atomic
 
@@ -46,8 +45,10 @@ The transaction header, all journal lines, and the idempotency result commit tog
 
 ### 3. Append-only financial history - Posted history is immutable
 
+Append-only, with reversing entries for corrections. UPDATE and DELETE statements are revoked in the Database; and balances are enforced in the database.
 No editing or deleting posted journal lines. Corrections use new, linked reversal or adjustment transactions.
-Historical entries should not be silently overwritten to correct a balance. Any financial adjustments require generating an independent balancing row entry.
+Historical entries are not be silently overwritten to correct a balance. Any financial adjustments require generating an independent balancing row entry.
+
 
 ### 4. Monetary precision
 
@@ -58,9 +59,9 @@ Amounts are represented in integer minor units, such as pounds, rather than bina
 The API model includes tenant-scoped access to ledger accounts and transactions. `Tenant A` cannot read, write, or infer the existence of accounts owned by `Tenant B`. Tenant identity and authorization must be enforced at the service and database boundaries, not merely assumed from an account identifier supplied by a caller.
 
 
-### 7. Retries do not duplicate financial effects
+### 7. Retries do not duplicate financial effects - Idempotency
 
-Repeating a request with the same idempotency key and same payload returns the original result. Reusing that key with a different payload is rejected.
+Repeating a request with the same idempotency key and same payload returns the original result. Reusing that key with a different payload is rejected. 
 
 ## Architecture 
 ```

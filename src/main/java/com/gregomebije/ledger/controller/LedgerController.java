@@ -9,6 +9,8 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import java.util.Map;
+import java.util.List;
+import java.time.Instant;
 
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
@@ -20,7 +22,7 @@ import com.gregomebije.ledger.service.*;
 import com.gregomebije.ledger.dto.Models.*;
 
 @RestController
-@RequestMapping("/api/v1/ledger")
+@RequestMapping("/api/ledger/v1")
 @SecurityRequirement(name = "Bearer Authentication")  
 @Tag(name = "Ledger Operations", description = "Create accounts, post transactions")   
 public class LedgerController {
@@ -43,42 +45,62 @@ public class LedgerController {
         return ResponseEntity.status(HttpStatus.CREATED).body("Account created: " + accountId);
     }
 
+    @Operation(summary = "", description = "Record one balanced entry")
     @PostMapping("/entries")
     public ResponseEntity<String> postLedger(
             @RequestHeader(value = "Authorization", required = false) String authorization,
-            @RequestBody CreateLedgerRequest request
-    ) {
+            @RequestBody CreateLedgerRequest request) {
         if (authorization == null || !authorization.startsWith("Bearer ")) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
 
         String txId = ledgerService.postLedger(request);
-        /*
-        -- [Ledger DB]  (:'x' = value bound from the request body)
-        BEGIN;
-        WITH e AS (
-        INSERT INTO journal_entries (id, book_id, memo)
-        SELECT :'entry_id'::uuid, b.id, :'memo' FROM books b WHERE b.name = :'book'
-        ON CONFLICT (id) DO NOTHING RETURNING id, book_id)
-        INSERT INTO journal_lines (entry_id, account_id, sub_ref, debit, credit)
-        SELECT e.id, a.id, l.sub_ref, COALESCE(l.debit, 0), COALESCE(l.credit, 0)
-        FROM e CROSS JOIN jsonb_to_recordset(:'lines'::jsonb)
-            AS l(account text, sub_ref uuid, debit bigint, credit bigint)
-        JOIN accounts a ON a.book_id = e.book_id AND a.code = l.account;
-        -- no entry row returned => replay of a finished call: ROLLBACK, return 200 with the original result
-        -- inserted line count must equal lines sent, else unknown account: ROLLBACK, return 422
-        COMMIT;   -- the deferred balance trigger from 7.4 rejects an unbalanced entry here
-                */
+      
         return ResponseEntity.status(HttpStatus.CREATED).body("Ledger entry balance block recorded successfully: " + txId);
     }
 
-    /*
-    GetMapping("/ledgers/balance")
-    public ResponseEntity<String> postTransaction(
-            
-        - [Ledger DB]
-        SELECT b.name AS book, a.code, l.sub_ref, l.debit, l.credit
-        FROM journal_lines l JOIN accounts a ON a.id = l.account_id JOIN books b ON b.id = a.book_id
-        WHERE l.entry_id IN (:e1, :e3) ORDER BY b.name, a.code;
-    */
+
+
+    @Operation(summary = "Reverse a transaction", description = "Record the mirror image of an earlier entry")
+    @PostMapping("/entries/reversal/{id}")
+    public ResponseEntity<ReversalResponse> reversal(@PathVariable("id") String id,
+        ReversalRequest request) throws RuntimeException
+    {
+        return ResponseEntity.accepted().body(ledgerService.reverse(id, request));
+    }
+    
+    @GetMapping("/entries/{id}")
+    @Operation(summary = "..", description="Return a transaction with its lines")
+    public ResponseEntity<TransactionResponse> getTransactionEntries(
+        @PathVariable("id") String id) {
+            return ResponseEntity.status(HttpStatus.OK).body(ledgerService.getTransactions(id));
+    }
+
+   
+
+   @Operation(
+        summary = "Get account or sub-ledger balance",
+        description = "Balance of an account, optionally filtered by sub_ref, optionally at a past point in time"
+    )
+    @GetMapping("/balances")
+    public ResponseEntity<BalanceResponse> balances(
+            @RequestParam("account_id") String accountId,
+            @RequestParam(value = "sub_ref", required = false) String subRef,
+            @RequestParam(value = "as_of", required = false) Instant asOf) {
+
+        return ResponseEntity.ok(ledgerService.getBalance(accountId, subRef, asOf));
+    }
+
+      @Operation(
+        summary = "List accounts",
+        description = "Returns the chart of accounts for a tenant, optionally filtered by account type or active status"
+    )
+    @GetMapping("/accounts")
+    public ResponseEntity<List<AccountResponse>> getAccounts(
+            @RequestParam("tenant_id") String tenantId,
+            @RequestParam(value = "type", required = false) AccountResponse.AccountType type,
+            @RequestParam(value = "is_active", required = false) Boolean isActive) {
+
+        return ResponseEntity.ok(ledgerService.getAccounts(tenantId, type, isActive));
+    }
 }
