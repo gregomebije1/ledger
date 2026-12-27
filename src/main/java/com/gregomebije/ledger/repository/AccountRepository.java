@@ -11,4 +11,5 @@ import java.util.UUID;
 public interface AccountRepository extends JpaRepository<Account, UUID> {
     Optional<Account> findByTenantIdAndId(String tenantId, UUID id);
     List<Account> findAllByTenantId(String tenantId);
+    boolean existsByTenantIdAndId(String tenantId, UUID id);
 }

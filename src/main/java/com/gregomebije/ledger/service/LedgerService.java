@@ -2,9 +2,22 @@ package com.gregomebije.ledger.service;
 
 import org.slf4j.Logger; 
 import org.slf4j.LoggerFactory;
+import java.util.UUID;
+import java.util.List;
+import java.time.Instant;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.json.JsonMapper;
+import java.io.UncheckedIOException;
+import java.sql.Types;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.Optional;
+import org.springframework.http.HttpStatus;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 import com.gregomebije.ledger.dto.Models.*;
 import com.gregomebije.ledger.model.*;
@@ -15,23 +28,6 @@ import com.gregomebije.ledger.repository.LedgerTransactionRepository;
 import com.gregomebije.ledger.repository.TenantRepository;
 import com.gregomebije.ledger.repository.LedgerRepository;
 
-import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.server.ResponseStatusException;
-
-import java.util.UUID;
-import java.util.List;
-import java.time.Instant;
-
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import java.io.UncheckedIOException;
-import java.sql.Types;
-
-import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
-import java.util.Optional;
-import org.springframework.http.HttpStatus;
-
 @Service
 public class LedgerService {
 
@@ -41,24 +37,25 @@ public class LedgerService {
     private final TenantRepository tenantRepository;
     private static final Logger logger = LoggerFactory.getLogger(LedgerService.class);
     private final LedgerRepository ledgerRepository;
+    private final JsonMapper jsonMapper;
 
     public LedgerService(LedgerValidator validator, 
         TenantRepository tenantRepository,
         AccountRepository accountRepository, 
         LedgerTransactionRepository transactionRepository,
-        LedgerRepository ledgerRepository) {
+        LedgerRepository ledgerRepository,
+        JsonMapper jsonMapper) {
         this.validator = validator;
         this.tenantRepository = tenantRepository;
         this.accountRepository = accountRepository;
         this.transactionRepository = transactionRepository;
         this.ledgerRepository = ledgerRepository;
+        this.jsonMapper = jsonMapper;
     }
 
     @Transactional
     public String createAccount(CreateAccountRequest dto) {
         String currentTenant = TenantContext.getTenantId(); 
-
-        //logger.info("Tenant Id: " + currentTenant);
 
         Tenant tenant = tenantRepository.findById(currentTenant).get();
         Account account = Account.builder()
@@ -76,38 +73,25 @@ public class LedgerService {
     public String postLedger(CreateLedgerRequest dto) {
         validator.validate(dto.lines());
         String currentTenant = TenantContext.getTenantId(); // Gather explicitly from request context container
-        Tenant tenant = tenantRepository.findById(currentTenant)
-            .orElseThrow(() -> new IllegalArgumentException("Teant not found."));
 
-        if (transactionRepository.existsByTenantIdAndIdempotencyKey(currentTenant, dto.idempotencyKey())) {
-            throw new IllegalStateException("Idempotency breach: Idempotency Key already filed under this tenant context.");
+        if (!tenantRepository.existsById(currentTenant)) {
+            throw new IllegalArgumentException("Tenant not found.");
         }
-
-        LedgerTransaction tx = LedgerTransaction.builder()
-                .tenant(tenant) 
-                .memo(dto.memo())
-                .idempotencyKey(dto.idempotencyKey())
-                .build();
-
         for (LedgerLine line : dto.lines()) {
-            Account account = accountRepository.findByTenantIdAndId(currentTenant, UUID.fromString(line.accountId()))
-                    .orElseThrow(() -> new IllegalArgumentException("Account not found under this Tenant."));
-
-            LedgerEntry entry = LedgerEntry.builder()
-                    .tenant(tenant) // Set explicitly
-                    .account(account)
-                    .subRef(line.subRef())
-                    .debit(line.debit())
-                    .credit(line.credit())
-                    .build();
-
-            tx.addEntry(entry);
+            if (!accountRepository.existsByTenantIdAndId(currentTenant, 
+                UUID.fromString(line.accountId()))) {
+                   throw new IllegalArgumentException("Account not found under this Tenant"); 
+                }
         }
+        String linesJson = jsonMapper.writeValueAsString(dto.lines());
 
-        // Saves cascadingly. The deferred database constraint trigger evaluates right before COMMIT executes.
-        LedgerTransaction savedTx = transactionRepository.save(tx);
-        //return UUID.randomUUID().toString();
-        return savedTx.getId().toString();
+        UUID transactionId = transactionRepository.postLedger(
+            currentTenant, 
+            dto.memo(),
+            dto.idempotencyKey(),
+            linesJson
+        );
+        return transactionId.toString();
     }
 
     @Transactional

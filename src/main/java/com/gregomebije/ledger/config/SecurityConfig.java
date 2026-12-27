@@ -33,8 +33,8 @@ public class SecurityConfig {
             .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .exceptionHandling(e -> e.authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
             .authorizeHttpRequests(auth -> auth
-                .requestMatchers("/api/v1/onboarding/**").permitAll() 
-                .requestMatchers("/api/v1/ledger/**").permitAll()
+                .requestMatchers("/api/onboarding/v1/**").permitAll() 
+                .requestMatchers("/api/ledger/v1/**").permitAll()
                 .requestMatchers(SWAGGER_PATHS).permitAll()
                 .anyRequest().authenticated() 
             )

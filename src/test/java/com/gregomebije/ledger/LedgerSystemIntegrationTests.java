@@ -2,10 +2,14 @@ package com.gregomebije.ledger;
 
 import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.*;
+
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
@@ -18,6 +22,10 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.util.List;
+import java.util.Map;
 
 /** Requires Docker. Runs Flyway migrations on Postgres. */
 @SpringBootTest
@@ -38,64 +46,34 @@ class LedgerSystemIntegrationTests {
     }
 
     @Autowired MockMvc mockMvc;
+    @Autowired JdbcTemplate jdbc; 
 
-    static String token1, token2;
-    static String alice, bob, bWallet;
+    static String token1, token2, token3;
+    static String greg, sam, bWallet;
 
-    // ---------- helpers ----------
-    private void register(String email, String tenantId, String tenantName) throws Exception {
-        mockMvc.perform(post("/api/v1/onboarding/user").contentType(MediaType.APPLICATION_JSON)
-                .content("""
-                    {"email":"%s","password":"password","firstName":"F","lastName":"L"}""".formatted(email)))
-                .andExpect(status().isCreated());
-        mockMvc.perform(post("/api/v1/onboarding/tenant").contentType(MediaType.APPLICATION_JSON)
-                .content("""
-                    {"tenantId":"%s","tenantName":"%s","email":"%s"}""".formatted(tenantId, tenantName, email)))
-                .andExpect(status().isCreated());
+    private TestHelper testHelper;
+
+    private static final int DUPLICATE_STATUS = 409;
+
+    @BeforeEach
+    void setup() {
+        testHelper = new TestHelper(mockMvc, jdbc);
     }
-
-    private String login(String tenantId, String email) throws Exception {
-        MvcResult r = mockMvc.perform(post("/api/v1/onboarding/login").contentType(MediaType.APPLICATION_JSON)
-                .content("""
-                    {"tenantId":"%s","email":"%s","password":"password"}""".formatted(tenantId, email)))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.accessToken").exists()).andReturn();
-        return "Bearer " + JsonPath.<String>read(r.getResponse().getContentAsString(), "$.accessToken");
-    }
-
-    private String createAccount(String token, String code, String name, String type, String ccy) throws Exception {
-        MvcResult r = mockMvc.perform(post("/api/v1/ledger/accounts").header("Authorization", token)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("""
-                    {"accountCode":"%s","name":"%s","type":"%s","currency":"%s"}""".formatted(code, name, type, ccy)))
-                .andExpect(status().isCreated()).andReturn();
-        return r.getResponse().getContentAsString().replace("Account created: ", "").trim();
-    }
-
-    private static String tx(String key, String memo, String debitAccId, long debit, String creditAccId, long credit) {
-        return """
-            {"memo":"%s","idempotencyKey":"%s","lines":[
-              {"accountId":"%s","subRef":"","debit":%d,"credit":0},
-              {"accountId":"%s","subRef":"","debit":0,"credit":%d}]}""".formatted(memo, key, debitAccId, debit, creditAccId, credit);
-    }
-
-    private ResultActions postTx(String token, String body) throws Exception {
-        return mockMvc.perform(post("/api/v1/ledger/entries").header("Authorization", token)
-                .contentType(MediaType.APPLICATION_JSON).content(body));
-    }
-
-    // ---------- tests ----------
-    @Test @Order(1) @DisplayName("Tenant 1: register user, tenant, login, create accounts")
+ 
+    @Test @Order(1)
+    @DisplayName("Tenant 1: register user, tenant, login, create accounts")
     void tenant1Onboarding() throws Exception {
-        register("johndoe@mangital.com", "tenant-1", "Mangital ltd");
-        token1 = login("tenant-1", "johndoe@mangital.com");
-        alice = createAccount(token1, "1001", "Alice wallet", "ASSET", "USD");
-        bob = createAccount(token1, "1002", "Bob wallet", "ASSET", "USD");
-        createAccount(token1, "3001", "Equity (USD)", "EQUITY", "USD");
+        testHelper.register("johndoe@example1.com", "password", "tenant-1", "Tenant-1 ltd");
+        token1 = testHelper.login("tenant-1", "johndoe@example1.com", "password");
+        greg = testHelper.createAccount(token1, "1001", "Greg wallet", "ASSET", "USD");
+        sam = testHelper.createAccount(token1, "1002", "Sam wallet", "ASSET", "USD");
+        testHelper.createAccount(token1, "3001", "Equity (USD)", "EQUITY", "USD");
     }
 
-    @Test @Order(2) @DisplayName("Auth: missing bearer token -> 401")
+    @Test @Order(2) 
+    @DisplayName("Auth: missing bearer token -> 401")
     void unauthenticated() throws Exception {
-        mockMvc.perform(post("/api/v1/ledger/accounts").contentType(MediaType.APPLICATION_JSON)
+        mockMvc.perform(post("/api/ledger/v1/accounts").contentType(MediaType.APPLICATION_JSON)
                 .content("""
                     {"accountCode":"9","name":"x","type":"ASSET","currency":"USD"}"""))
                 .andExpect(status().isUnauthorized());
@@ -103,47 +81,80 @@ class LedgerSystemIntegrationTests {
 
     @Test @Order(3) @DisplayName("Invariant 1: unbalanced transaction rejected; balanced accepted")
     void doubleEntry() throws Exception {
-        postTx(token1, tx("unbalanced-1", "bad", alice, 100000, bob, 50000)).andExpect(status().isBadRequest());
-        postTx(token1, tx("fund-alice-1", "Fund Alice", alice, 100000, bob, 100000)).andExpect(status().isCreated());
+        testHelper.postTx(token1, testHelper.tx("unbalanced-1", "bad", greg, 100000, sam, 50000)).andExpect(status().isBadRequest());
+        testHelper.postTx(token1, testHelper.tx("fund-greg-1", "Fund Greg", greg, 100000, sam, 100000)).andExpect(status().isCreated());
     }
 
     @Test @Order(4) @DisplayName("Invariant 2: rejected transaction left nothing behind (key reusable)")
     void rejectedPostingLeavesNoTrace() throws Exception {
         // "unbalanced-1" failed earlier; if a header had leaked, this would now be 409.
-        postTx(token1, tx("unbalanced-1", "now balanced", alice, 500, bob, 500)).andExpect(status().isCreated());
+        testHelper.postTx(token1, testHelper.tx("unbalanced-1", "now balanced", greg, 500, sam, 500)).andExpect(status().isCreated());
     }
 
     @Test @Order(5) @DisplayName("Invariant 7: replaying an idempotency key does not create a second posting")
     void idempotency() throws Exception {
-        // Current implementation rejects every replay with 409.
-        postTx(token1, tx("fund-alice-1", "Fund Alice", alice, 100000, bob, 100000)).andExpect(status().isConflict());
+        // No double posting - Current implementation rejects every replay with 409. 
+       testHelper.postTx(token1, 
+            testHelper.tx("fund-greg-1", "Fund Greg", greg, 100000, sam, 100000)).andExpect(status().isConflict());
         // Same key, different payload must also be rejected.
-        postTx(token1, tx("fund-alice-1", "Different", alice, 7, bob, 7)).andExpect(status().isConflict());
+        testHelper.postTx(token1, 
+            testHelper.tx("fund-greg-1", "Different", greg, 7, sam, 7)).andExpect(status().isConflict());
     }
 
     @Test @Order(6) @DisplayName("Invariant 6: tenant 2 cannot touch tenant 1's accounts; same account numbers allowed")
     void tenantIsolation() throws Exception {
-        register("janeme@livinghope.com.ng", "tenant-2", "Living Hope ltd");
-        token2 = login("tenant-2", "janeme@livinghope.com.ng");
-        bWallet = createAccount(token2, "1001", "B wallet", "ASSET", "USD"); // same number as tenant 1: OK
-        String bEquity = createAccount(token2, "3001", "B equity", "EQUITY", "USD");
+        testHelper.register("janeme@example2.com", "password", "tenant-2", "Tenant-2 ltd");
+        token2 = testHelper.login("tenant-2", "janeme@example2.com", "password");
+        bWallet = testHelper.createAccount(token2, "1001", "B wallet", "ASSET", "USD"); // same number as tenant 1: OK
+        String bEquity = testHelper.createAccount(token2, "3001", "B equity", "EQUITY", "USD");
 
-        postTx(token2, tx("illegal-cross-tx", "cross", alice, 5000, bWallet, 5000)).andExpect(status().isBadRequest());
-        postTx(token2, tx("legit-t2", "own accounts", bWallet, 5000, bEquity, 5000)).andExpect(status().isCreated());
-
-        System.out.println("alice: " + alice);
-        System.out.println("bWallet: " + bWallet);
+        testHelper.postTx(token2, 
+            testHelper.tx("illegal-cross-tx", "cross", greg, 5000, bWallet, 5000)).andExpect(status().isBadRequest());
+        testHelper.postTx(token2, 
+            testHelper.tx("legit-t2", "own accounts", bWallet, 5000, bEquity, 5000)).andExpect(status().isCreated());
     }
 
     @Test @Order(7) @DisplayName("Login with wrong tenant or password -> 400")
     void badLogin() throws Exception {
-        mockMvc.perform(post("/api/v1/onboarding/login").contentType(MediaType.APPLICATION_JSON)
+        mockMvc.perform(post("/api/onboarding/v1/login").contentType(MediaType.APPLICATION_JSON)
                 .content("""
-                    {"tenantId":"tenant-2","email":"johndoe@mangital.com","password":"password"}"""))
+                    {"tenantId":"tenant-2","email":"johndoe@example1.com","password":"password"}"""))
                 .andExpect(status().isBadRequest());
-        mockMvc.perform(post("/api/v1/onboarding/login").contentType(MediaType.APPLICATION_JSON)
+        mockMvc.perform(post("/api/onboarding/v1/login").contentType(MediaType.APPLICATION_JSON)
                 .content("""
-                    {"tenantId":"tenant-1","email":"johndoe@mangital.com","password":"wrong"}"""))
+                    {"tenantId":"tenant-1","email":"johndoe@example1.com","password":"wrong"}"""))
                 .andExpect(status().isBadRequest());
+    }
+
+    @RepeatedTest(3) // a race problem may not show up the first time
+    @DisplayName("50 concurrent requests with one idempotency key -> one entry, 49 duplicates")
+    void fiftyConcurrentRequestsWithTheSameKey() throws Exception {
+        //Tenant tenant = createTenant();
+
+        testHelper.register("tenant3@example.com", "password", "tenant-3", "Tenant-3 ltd");
+        token3 = testHelper.login("tenant-3", "tenant3@example.com", "password");
+        String debitAccount = testHelper.createAccount(token3, "1004", "Wallet3", "ASSET", "USD");
+        String creditAccount = testHelper.createAccount(token3, "4001", "Wallet4", "EQUITY", "USD");
+        
+        //First find out which rows ONE entry adds 
+        Map<String, Long> start = testHelper.rowCounts();
+        String single = testHelper.tx(testHelper.uuid(), "Test", debitAccount, 2500, creditAccount, 2500);
+
+        assertThat(testHelper.postTx(token3, single).andReturn().getResponse().getStatus()).isEqualTo(201);
+
+        Map<String, Long>rowsForOneEntry = testHelper.difference(start, testHelper.rowCounts());
+        assertThat(rowsForOneEntry).isNotEmpty();
+
+        //Then send another entery 50 times at once
+        String body = testHelper.tx(testHelper.uuid(), "Test", debitAccount, 2500, creditAccount, 2500);
+        Map<String, Long> before = testHelper.rowCounts();
+
+        List<MockHttpServletResponse> responses = testHelper.postAtTheSameTime(50, token3, body);
+        
+        assertThat(responses).filteredOn(r->r.getStatus() == 201).hasSize(1);
+        assertThat(responses).filteredOn(r->r.getStatus() == DUPLICATE_STATUS).hasSize(49);
+        
+        //50 requests added exactly as many rows as one request
+        assertThat(testHelper.difference(before, testHelper.rowCounts())).isEqualTo(rowsForOneEntry);
     }
 }

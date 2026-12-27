@@ -1,26 +1,19 @@
-# Multi-Tenant Double-Entry Ledger
+# Multi-Tenant Distributed Double-Entry Ledger
 
-A Java 21, Spring Boot and PostgreSQL service that records money movements as **balanced debit and credit lines grouped into transactions**, scoped per tenant. This project explores how to enforce financial correctness at the data layer using **double-entry accounting, immutable journal entries, transaction boundaries, and tenant isolation**.
-Database constraints and transaction boundaries are especially important because application-level validation alone cannot protect against every invalid write path.
+A double entry ledger service that records money movements as **balanced debit and credit lines grouped into transactions**, scoped per tenant. This project explores how to enforce financial correctness in a double entry ledger using using **double-entry accounting, immutable journal entries, idempotency, concurrency, transaction boundaries, and tenant isolation**. This system is built in Java 21, Spring Boot and PostgreSQL but the ideas/concepts demonstrated can be used with any tool/technology/framework. 
+
 
 ## Problem
 
-Financial systems must preserve a consistent record of every movement of value. A partial write, unbalanced transaction, duplicate request, or overwritten historical entry can compromise balances and make reconciliation difficult.
+The Ledger service of a distributed financial/money system must preserve a consistent record of every movement of value. A partial write, unbalanced transaction, or overwritten historical entry, concurrent duplicate requests, lost acknowledgement, crashes and network failures can compromise balances, lead to financial losses and make reconciliation almost impossible. 
 
-This project models a ledger service that records monetary movements as balanced debit and credit entries rather than treating a mutable balance field as the source of truth.
+## Solution
+This portfolio project shows how the ledger service which is usually a part of a distributed financial system can be trust worthy by adhering to three principles:
+- No inventend data: Don't create money. We ensure this through idempotency, deduplication and reconciliation
+- No lost data: Dont loose money. Full precision (or Integer based), at-least-once delivery, event sorucing, append only audit-trails, immutablitly
+- No trust: Verify everything, webhooks etc, cross-checking data across sources and failing loudly. Testing correctness at application and database boundaries
  
-
-## Scope and Engineering focus
-
-This is a portfolio engineering project, not a production-deployed banking ledger. 
-This project demonstrates work on:
-- Financial data modelling and accounting invariants.
-- Transactional consistency and failure containment.
-- Immutable audit history.
-- Integer-based monetary arithmetic.
-- API design for ledger operations.
-- Testing correctness at application and database boundaries.
-
+The ledger system incorporates distributed system concepts(saga patterns, idempotency, event streaming, reconciliation) because they matter when dealing with money. A retry in a payment system if not well handled will lead to double counting. 
 
 ## Invariants
 
@@ -82,20 +75,10 @@ Constraints - row locks - atomic posting - immuatable journal
      
 ```
 
-## Tech choices
-- Language and API: 	Java 21+  Spring Boot, Spring MVC
-- Persistence: PpstgreSQL, Flyway, JDBC, Hibernate 
-- Transactions:	Spring @Transactional, PostgreSQL row locks
-- Tenant security:	tenant-scoped authorization
-- Testing:	JUnit 5, Testcontainers, real PostgreSQL
-- Retry safety:	Database-backed idempotency keys
-- Deployment:	Docker, managed PostgreSQL, migration-controlled releases
-
 ## DB Schema
 /src/main/resources/db/migration/V1__init_multitenant_ledger.sql
 
 ## API examples
-
 ### Create ledger accounts for tenant-1
 ```
 curl -X POST "http://localhost:8081/api/v1/ledgers/accounts" \
@@ -108,7 +91,7 @@ curl -X POST "http://localhost:8081/api/v1/ledgers/accounts" \
      "currency": "USD"}'
 
 
-curl -X POST "http://localhost:8081/api/v1/ledgers/accounts" \
+curl -X POST "http://localhost:8081/api/ledger/v1/accounts" \
 -H "Authorization: Bearer token" \
 -H "Content-Type: application/json" \
 -H "Accept: application/json" \
@@ -121,11 +104,12 @@ curl -X POST "http://localhost:8081/api/v1/ledgers/accounts" \
 
 ### Posting a balanced transaction
 ```
-curl -X POST "http://localhost:8080/api/v1/ledgers/transactions" \
+curl -X POST "http://localhost:8080/api/ledger/v1/entries" \
 -H "Authorization: Bearer token" \
 -H "Content-Type: application/json" \
 -H "Accept: application/json" \
 -d '{
+  "idempotencyKey": "fund-alice-1",
   "description": "Fund Alice",
   "lines": [
     {
@@ -138,50 +122,38 @@ curl -X POST "http://localhost:8080/api/v1/ledgers/transactions" \
       "debit": 0,
       "credit": 100000
     }
-  ],
-  "idempotencyKey": "fund-alice-1"
+  ]
 }'
 ```
     
-## Testing and correctness
+## Testing (Financial and Distributed)
 
-The testing strategy described in this project focuses on:
+| Test | Description | Type (Single Node or Distributed) |
+| --- | --- | --- |
+| Double-entry invariant | Unbalanced entry is rejected. Debits must equal to Credits	| Single |
+| Atomicity	| A bad second line saves nothing	| Single |
+| Idempotency	| Same entry posted twice is saved once	| Single |
+| Concurrent idempotency | 50 posts with one key | Single |
+| Tenant isolation | No posting to another's accounts| Single |
+| Property-based	| Books balance after random entries|	Single |
+| Lost acknowledgement |Retry after a lost reply	| Distributed |
+| Crash recovery| Killed after saving, then retried |	Distributed|
 
-- Rejecting transactions whose debit and credit totals do not balance.
-- Verifying that invalid operations do not leave partial database writes.
-- Checking journal integrity across recorded entries.
-- Exercising database-level constraints and transaction behaviour.
 
 ## Commands
 
 - `docker compose up -d`                                    - Start the application
 - `docker exec -it dev-postgres psql -U postgres`           - Log in to a postgres instance
 - `docker compose down -v`                                   - Shutdown the applcation
+- `./mvnw test`                                             - Run tests
 
-### Testing 
-- `docker compose up -d postgres`                           - Start the database
-- `./mvnw test`                                             - Run all the tests
-- `./mvnw test -Dtest='!LedgerSystemIntegrationTest'`       - unit tests only, no Docker
-- `./mvnw test -Dtest=LedgerSystemIntegrationTest`          - integration test only
+
+## References
+- [fintech-engineering-handbook](https://handbook.fintechengineer.io/)
+- https://www.moderntreasury.com/journal/accounting-for-developers-part-ii
 
 
 ## Related projects
 A Separate repository that uses this service: [wallet-engine](https://github.com/gregomebije1/wallet)
 
 
-## Todo
-### Holds and available balances - Money cannot be spent twice
-The design considers separating available funds from locked funds. A hold reserves value during an operation that has not yet completed, reducing the risk of spending the same funds twice while an external workflow is in progress. Concurrent transfers must not collectively spend more available funds than an account holds. This requires a concurrency-control strategy, not just a balance check.
-- serialization or locking
-
-### Asynchronous integration:	Transactional outbox; Kafka when needed
-### Observability:	Micrometer, OpenTelemetry, structured logs
-### Transactional outbox
-```
- |
-      |
-     \|/
-Transactional Outbox
-Commited events -> Kafka or another message broker
-Notifications . projectsion .reconciliation consumers
-```
