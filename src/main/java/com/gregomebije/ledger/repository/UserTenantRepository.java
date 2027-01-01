@@ -1,14 +1,12 @@
 package com.gregomebije.ledger.repository;
 
-import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.data.jpa.repository.Query;
+import java.util.*;
+
+import org.springframework.data.jpa.repository.*;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
-import java.util.Optional;
-import java.util.UUID;
 
-import com.gregomebije.ledger.model.UserTenant;
-import com.gregomebije.ledger.model.User;
+import com.gregomebije.ledger.model.*;
 
 @Repository
 public interface UserTenantRepository extends JpaRepository<UserTenant, UUID> {

@@ -3,8 +3,8 @@ package com.gregomebije.ledger.utility;
 import java.util.List;
 
 import org.springframework.stereotype.Component;
-import com.gregomebije.ledger.dto.Models.LedgerLine;
-import com.gregomebije.ledger.dto.Models.LedgerLineType;
+
+import com.gregomebije.ledger.dto.Models.*;
 import com.gregomebije.ledger.exception.UnbalancedLedgerException;
 
 @Component

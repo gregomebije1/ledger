@@ -1,13 +1,11 @@
 package com.gregomebije.ledger.model;
 
-import jakarta.persistence.*;
-import lombok.*;
-import org.hibernate.annotations.CreationTimestamp;
-import org.hibernate.annotations.UpdateTimestamp;
-import java.time.OffsetDateTime;
 import java.util.UUID;
+import java.time.OffsetDateTime;
 
-import org.hibernate.annotations.JdbcTypeCode;
+import lombok.*;
+import org.hibernate.annotations.*;
+import jakarta.persistence.*;
 import org.hibernate.type.SqlTypes;
 
 import com.gregomebije.ledger.dto.Models.AccountType;

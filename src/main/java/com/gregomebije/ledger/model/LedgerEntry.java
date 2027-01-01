@@ -1,16 +1,12 @@
 package com.gregomebije.ledger.model;
 
-import jakarta.persistence.*;
-import lombok.*;
-import jakarta.validation.constraints.Min;
-import jakarta.validation.constraints.NotNull;
-import jakarta.validation.constraints.AssertTrue;
-import org.hibernate.annotations.Check;
-import org.hibernate.annotations.Immutable;
-
-import org.hibernate.annotations.CreationTimestamp;
 import java.time.OffsetDateTime;
 import java.util.UUID;
+
+import jakarta.persistence.*;
+import lombok.*;
+import jakarta.validation.constraints.*;
+import org.hibernate.annotations.*;
 
 /**
  * One debit-or-credit line (minor units). Exactly one side is > 0.

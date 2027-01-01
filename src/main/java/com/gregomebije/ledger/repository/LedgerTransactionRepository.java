@@ -1,13 +1,14 @@
 package com.gregomebije.ledger.repository;
 
-import com.gregomebije.ledger.model.LedgerTransaction;
+import java.util.Optional;
+import java.util.UUID;
+
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
-import java.util.Optional;
-import java.util.UUID;
+import com.gregomebije.ledger.model.LedgerTransaction;
 
 @Repository
 public interface LedgerTransactionRepository extends JpaRepository<LedgerTransaction, UUID> {

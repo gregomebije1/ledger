@@ -1,11 +1,11 @@
 package com.gregomebije.ledger.model;
 
-import jakarta.persistence.*;
-import lombok.*;
-import org.hibernate.annotations.CreationTimestamp;
-import org.hibernate.annotations.UpdateTimestamp;
 import java.time.OffsetDateTime;
 import java.util.UUID;
+
+import jakarta.persistence.*;
+import lombok.*;
+import org.hibernate.annotations.*;
 
 @Entity
 @Table(

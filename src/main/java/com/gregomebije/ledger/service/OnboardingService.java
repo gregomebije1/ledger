@@ -1,18 +1,17 @@
 package com.gregomebije.ledger.service;
 
+import java.util.Optional;
+
+import org.slf4j.*; 
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
 import com.gregomebije.ledger.dto.Models.*;
 import com.gregomebije.ledger.config.JwtProvider;
 import com.gregomebije.ledger.model.*;
 import com.gregomebije.ledger.repository.*;
 
-import org.slf4j.Logger; 
-import org.slf4j.LoggerFactory;
-
-import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-
-import java.util.Optional;
 
 @Service
 public class OnboardingService {

@@ -3,9 +3,9 @@ CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 
 CREATE TYPE account_type AS ENUM ('ASSET', 'LIABILITY', 'EQUITY', 'REVENUE', 'EXPENSE');
 
--- Tenants Table: Represents the core isolated billing/business boundaries
+-- Represents the core isolated business boundaries
 CREATE TABLE tenants (
-    id VARCHAR(64) PRIMARY KEY, -- String ID matching your app identifiers (e.g. 'tenant-a')
+    id VARCHAR(64) PRIMARY KEY, -- (e.g. 'tenant-a')
     name VARCHAR(255) NOT NULL,
     plan_tier VARCHAR(32) NOT NULL DEFAULT 'FREE',
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
@@ -13,11 +13,12 @@ CREATE TABLE tenants (
     updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
--- Users Table: Explicit individual human actors
+-- Different users exist such as an external accountants, the founder, an employee all belonging 
+-- to the same Tenant organization.
 CREATE TABLE users (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     email VARCHAR(255) NOT NULL,
-    password_hash VARCHAR(255) NOT NULL, -- Managed safely by your security framework
+    password_hash VARCHAR(255) NOT NULL, -- Managed safely by SpringBoot 
     first_name VARCHAR(128) NOT NULL,
     last_name VARCHAR(128) NOT NULL,
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
@@ -28,6 +29,7 @@ CREATE TABLE users (
     CONSTRAINT uq_users_email UNIQUE (email)
 );
 
+-- Tie users and tenants together.
 CREATE TABLE users_tenants (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     user_id UUID NOT NULL REFERENCES users(id)  ON DELETE RESTRICT,
@@ -39,17 +41,19 @@ CREATE TABLE users_tenants (
     CONSTRAINT uq_users_tenants UNIQUE (user_id, tenant_id)
 );
 
+-- Our Chart of accounts
 CREATE TABLE accounts (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     tenant_id VARCHAR(64) NOT NULL REFERENCES tenants(id) ON DELETE RESTRICT,
     account_code VARCHAR(64),
     name VARCHAR(255) NOT NULL,
-    type account_type NOT NULL,
-    currency VARCHAR(3) NOT NULL, -- ISO 4217 Currency Code (e.g., 'GBP')
+    type account_type NOT NULL, 
+    currency VARCHAR(3) NOT NULL, -- ISO 4217 Currency Code (e.g., 'GBP' or 'USD')
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
     created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
+    -- tie accounts to tenants
     CONSTRAINT uq_accounts_tenant_id UNIQUE (tenant_id, id)
 );
 
@@ -58,34 +62,52 @@ CREATE TABLE ledger_transactions (
     tenant_id VARCHAR(64) NOT NULL REFERENCES tenants(id) ON DELETE RESTRICT,
     memo VARCHAR(512) NOT NULL,
     posted_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
-
-    -- IDEMPOTENCY GUARD: Prevents duplicate processing from creating multiple entries
-    idempotency_key VARCHAR(255) NOT NULL,
-    reversal_of UUID REFERENCES ledger_transactions(id),
+    idempotency_key VARCHAR(255) NOT NULL, -- no multiple entries
+    reversal_of UUID,
     created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
-    CONSTRAINT uq_transactions_tenant_idempotency UNIQUE (tenant_id, idempotency_key)
+    CONSTRAINT uq_transactions_tenant_idempotency UNIQUE (tenant_id, idempotency_key),
+    CONSTRAINT uq_transactions_tenant_id UNIQUE (tenant_id, id),
+
+    -- Stops a second reversal
+    CONSTRAINT uq_one_reversal UNIQUE (reversal_of),
+
+    -- a reversal must belong to the same tenant as the original
+    CONSTRAINT fk_reversal_tenant FOREIGN KEY (tenant_id, reversal_of)
+        REFERENCES ledger_transactions (tenant_id, id)
 );
 
--- Ledger Entries Table:  The transactional lines (Splits)
--- integer columns (minor units, e.g. cents). Each line is EITHER a debit amount OR a
--- credit amount, never both and never zero.
+
 CREATE TABLE ledger_entries (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     tenant_id VARCHAR(64) NOT NULL REFERENCES tenants(id) ON DELETE RESTRICT,
-    transaction_id UUID NOT NULL REFERENCES ledger_transactions(id) ON DELETE RESTRICT,
-    account_id UUID NOT NULL REFERENCES accounts(id) ON DELETE RESTRICT,
+    transaction_id UUID NOT NULL,
+    account_id UUID NOT NULL,
 
-    sub_ref VARCHAR(64),       -- wallet id or merchant id
-    -- MINOR UNITS REQUIREMENT: Stored as a signed integer (cents/pence). 
+    -- A line may carry a sub_ref: the customer wallet Id or merchant id
+    -- That gives per-customer balances inside one account (a sub-ledger) 
+    -- without creating an account per customer.
+    sub_ref VARCHAR(64), 
+
+    -- Minor units requirement: Stored as a signed integer (cents/pence). 
     -- Zero value is strictly rejected.
     debit  BIGINT NOT NULL DEFAULT 0 CHECK (debit  >= 0),
     credit BIGINT NOT NULL DEFAULT 0 CHECK (credit >= 0),
     created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
+    -- every row must be strictly a debit OR strictly a credit—never both, 
+    -- never zero, and never negative.
     CONSTRAINT ck_entry_one_side CHECK (
         (debit > 0 AND credit = 0) OR (debit = 0 AND credit > 0)
-    )
+    ),
+    -- A ledger entry must belong to only one tenant/transaction
+    -- Can't commit a header(header) without lines (entries)
+    CONSTRAINT fk_entry_tx_tenant FOREIGN KEY (tenant_id, transaction_id)
+        REFERENCES ledger_transactions (tenant_id, id) ON DELETE RESTRICT,
+
+    -- A ledger entry must belong to an account which must also belong to a tenant
+    CONSTRAINT fk_entry_account_tenant FOREIGN KEY (tenant_id, account_id)
+        REFERENCES accounts (tenant_id, id) ON DELETE RESTRICT
 );
 
 
@@ -103,6 +125,7 @@ ON ledger_entries (account_id, sub_ref, created_at DESC);
 -- Speeds up transaction history inspections while respecting isolation
 CREATE INDEX idx_ledger_entries_tenant_transaction_id
 ON ledger_entries (transaction_id, sub_ref);
+
 
 -- ============================================================================
 -- 5. INTEGRITY RULES & TRIGGER DEPENDENCIES (TENANT AWARE)

@@ -1,13 +1,12 @@
 package com.gregomebije.ledger.model ;
 
+import java.time.OffsetDateTime;
+import java.util.*;
+
 import jakarta.persistence.*;
 import lombok.*;
-import org.hibernate.annotations.CreationTimestamp;
-import org.hibernate.annotations.Immutable;
-import java.time.OffsetDateTime;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.UUID;
+import org.hibernate.annotations.*;
+import jakarta.persistence.CascadeType;
 
 /**
  * Immutable transaction header. Entries are added via debit()/credit() and

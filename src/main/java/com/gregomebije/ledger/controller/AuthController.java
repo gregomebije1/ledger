@@ -1,10 +1,10 @@
 package com.gregomebije.ledger.controller;
 
+import org.springframework.http.*;
+import org.springframework.web.bind.annotation.*;
+
 import com.gregomebije.ledger.service.*;
 import com.gregomebije.ledger.dto.Models.*;
-import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.*;
 
 @RestController
 @RequestMapping("/api/onboarding/v1")

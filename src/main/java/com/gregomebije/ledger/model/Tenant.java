@@ -1,10 +1,10 @@
 package com.gregomebije.ledger.model;
 
+import java.time.OffsetDateTime;
+
 import jakarta.persistence.*;
 import lombok.*;
-import org.hibernate.annotations.CreationTimestamp;
-import org.hibernate.annotations.UpdateTimestamp;
-import java.time.OffsetDateTime;
+import org.hibernate.annotations.*;
 
 @Entity
 @Table(name = "tenants")

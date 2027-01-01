@@ -10,7 +10,7 @@ The Ledger service of a distributed financial/money system must preserve a consi
 ## Solution
 This portfolio project shows how the ledger service which is usually a part of a distributed financial system can be trust worthy by adhering to three principles:
 - No inventend data: Don't create money. We ensure this through idempotency, deduplication and reconciliation
-- No lost data: Dont loose money. Full precision (or Integer based), at-least-once delivery, event sorucing, append only audit-trails, immutablitly
+- No lost data: Dont loose money. Full precision (or Integer based), at-least-once delivery, event sourcing, append only audit-trails, immutablitly
 - No trust: Verify everything, webhooks etc, cross-checking data across sources and failing loudly. Testing correctness at application and database boundaries
  
 The ledger system incorporates distributed system concepts(saga patterns, idempotency, event streaming, reconciliation) because they matter when dealing with money. A retry in a payment system if not well handled will lead to double counting. 
@@ -128,24 +128,28 @@ curl -X POST "http://localhost:8080/api/ledger/v1/entries" \
     
 ## Testing (Financial and Distributed)
 
-| Test | Description | Type (Single Node or Distributed) |
-| --- | --- | --- |
-| Double-entry invariant | Unbalanced entry is rejected. Debits must equal to Credits	| Single |
-| Atomicity	| A bad second line saves nothing	| Single |
-| Idempotency	| Same entry posted twice is saved once	| Single |
-| Concurrent idempotency | 50 posts with one key | Single |
-| Tenant isolation | No posting to another's accounts| Single |
-| Property-based	| Books balance after random entries|	Single |
-| Lost acknowledgement |Retry after a lost reply	| Distributed |
-| Crash recovery| Killed after saving, then retried |	Distributed|
+| Test | Description | Type (Single Node or Distributed) | Status(Passed, Failed, Not implemented) |
+| --- | --- | --- | --- |
+| Double-entry invariant | Unbalanced entry is rejected. Debits must equal to Credits	| Single | &#x2705; | 
+| Atomicity	| A bad second line saves nothing	| Single | &#x2705; |
+| Idempotency	| Same entry posted twice is saved once	| Single | &#x274C; |
+| Concurrent idempotency | 50 posts with one key | Single |  &#x274C; |
+| Tenant isolation | No posting to another's accounts| Single | &#x2705; |
+| Property-based	| Books balance after random entries|	Single |  &#x274C; |
+| Lost acknowledgement |Retry after a lost reply	| Distributed |  &#x274C; |
+| Crash recovery| Killed after saving, then retried |	Distributed|  &#x274C; |
 
 
 ## Commands
 
 - `docker compose up -d`                                    - Start the application
 - `docker exec -it dev-postgres psql -U postgres`           - Log in to a postgres instance
-- `docker compose down -v`                                   - Shutdown the applcation
+- `docker compose down -v`                                  - Shutdown the applcation
 - `./mvnw test`                                             - Run tests
+- `docker compose up -d --build ledger`                     - Rebuilds the jar/image and recreates the container
+- `docker compose logs -f ledger`                           - View logs
+- http://localhost:8081/swagger-ui/index.html               - Swagger UI
+
 
 
 ## References
