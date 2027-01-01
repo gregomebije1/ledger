@@ -5,7 +5,7 @@ A double entry ledger service that records money movements as **balanced debit a
 
 ## Problem
 
-The Ledger service of a distributed financial/money system must preserve a consistent record of every movement of value. A partial write, unbalanced transaction, or overwritten historical entry, concurrent duplicate requests, lost acknowledgement, crashes and network failures can compromise balances, lead to financial losses and make reconciliation almost impossible. 
+The Ledger service of a distributed financial/money system must preserve a consistent record of every movement of value. A partial write, unbalanced transaction, or overwritten historical entry, or concurrent duplicate requests, or lost acknowledgement, or crashes and network failures can compromise balances, lead to financial losses and make reconciliation almost impossible. 
 
 ## Solution
 This portfolio project shows how the ledger service which is usually a part of a distributed financial system can be trust worthy by adhering to three principles:
@@ -45,7 +45,7 @@ Historical entries are not be silently overwritten to correct a balance. Any fin
 
 ### 4. Monetary precision
 
-Amounts are represented in integer minor units, such as pounds, rather than binary floating-point values. This avoids common floating-point rounding errors in monetary arithmetic.
+Amounts are represented in integer minor units, such as pence, rather than binary floating-point values. This avoids common floating-point rounding errors in monetary arithmetic.
 
 ### 6. Tenant isolation - Tenant boundaries are enforced
 
@@ -135,7 +135,7 @@ curl -X POST "http://localhost:8080/api/ledger/v1/entries" \
 | Idempotency	| Same entry posted twice is saved once	| Single | &#x274C; |
 | Concurrent idempotency | 50 posts with one key | Single |  &#x274C; |
 | Tenant isolation | No posting to another's accounts| Single | &#x2705; |
-| Property-based	| Books balance after random entries|	Single |  &#x274C; |
+| Property-based	| Books balance after random entries|	Single |  &#x2705; |
 | Lost acknowledgement |Retry after a lost reply	| Distributed |  &#x274C; |
 | Crash recovery| Killed after saving, then retried |	Distributed|  &#x274C; |
 
@@ -157,7 +157,5 @@ curl -X POST "http://localhost:8080/api/ledger/v1/entries" \
 - https://www.moderntreasury.com/journal/accounting-for-developers-part-ii
 
 
-## Related projects
-A Separate repository that uses this service: [wallet-engine](https://github.com/gregomebije1/wallet)
 
 
