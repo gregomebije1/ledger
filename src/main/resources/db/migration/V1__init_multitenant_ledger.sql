@@ -3,6 +3,11 @@ CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 
 CREATE TYPE account_type AS ENUM ('ASSET', 'LIABILITY', 'EQUITY', 'REVENUE', 'EXPENSE');
 
+
+-- ============================================================================
+-- CORE TABLES
+-- ============================================================================
+
 -- Represents the core isolated business boundaries
 CREATE TABLE tenants (
     id VARCHAR(64) PRIMARY KEY, -- (e.g. 'tenant-a')
@@ -112,7 +117,7 @@ CREATE TABLE ledger_entries (
 
 
 -- ============================================================================
--- 4. PRODUCTION-GRADE PERFORMANCE INDEXING
+-- INDEXING
 -- ============================================================================
 
 -- Isolate user lookups by tenant context
@@ -128,7 +133,7 @@ ON ledger_entries (transaction_id, sub_ref);
 
 
 -- ============================================================================
--- 5. INTEGRITY RULES & TRIGGER DEPENDENCIES (TENANT AWARE)
+-- INTEGRITY RULES & TRIGGER DEPENDENCIES (TENANT AWARE)
 -- ============================================================================
 /**
  * CONSTRAINT RULE: Zero-Sum Balancing Guarantee
@@ -204,16 +209,17 @@ CREATE TRIGGER trg_immutable_transactions BEFORE UPDATE OR DELETE ON ledger_tran
 
 
 /*Calculating real-time account balances by scanning millions of rows using 
-SUM(debit) or SUM(credit) will quickly degrade database performance as your transaction 
-history grows.To solve this, use an asynchronously refreshed Materialized View acting 
-as a high-performance cache layer, combined with a Snapshot Delta pattern 
+SUM(debit) or SUM(credit) will quickly degrade database performance as the transaction 
+history grows.To solve this, we use an asynchronously refreshed materialized View acting 
+as a high-performance cache layer, combined with a snapshot delta pattern 
 to calculate real-time values instantly.
 */
 -- ============================================================================
--- 6. MATERIALIZED VIEW CACHE LAYER (TENANT AGGREGATED) - PERFORMANCE BOOSTS
+-- MATERIALIZED VIEW CACHE LAYER (TENANT AGGREGATED) - PERFORMANCE BOOSTS
 -- snapshot_balance is DEBIT-POSITIVE (right for ASSET/EXPENSE accounts).
 -- For LIABILITY/EQUITY/REVENUE the "natural" balance is credits - debits,
 -- i.e. -snapshot_balance; derive that from accounts.type when presenting.
+-- =======================================================================
 CREATE MATERIALIZED VIEW mv_account_balances AS
 SELECT
     tenant_id,
@@ -255,8 +261,8 @@ ORDER BY t.created_at, t.idempotency_key, e.debit DESC;
 
 CREATE UNIQUE INDEX idx_mv_ledger_entries  ON mv_ledger_entries  (tenant_id, idempotency_key, account);
 
-REFRESH MATERIALIZED VIEW CONCURRENTLY mv_ledger_entries ;
-SELECT * FROM mv_ledger_entries;
+-- REFRESH MATERIALIZED VIEW CONCURRENTLY mv_ledger_entries ;
+-- SELECT * FROM mv_ledger_entries;
 
 
 -- ============================================================================
@@ -264,29 +270,30 @@ SELECT * FROM mv_ledger_entries;
 -- ...and a balance query. "balance" is the account's NATURAL balance:
 --   ASSET/EXPENSE   = debits - credits
 --   everything else = credits - debits      (so Equity shows POSITIVE after funding)
+-- ================================================================================
 CREATE MATERIALIZED VIEW mv_trial_balance AS 
-SELECT a.tenant_id, a.name, a.type, a.currency,
-       COALESCE(SUM(e.debit), 0)  AS debits,
-       COALESCE(SUM(e.credit), 0) AS credits,
-       CASE WHEN a.type IN ('ASSET', 'EXPENSE')
-            THEN COALESCE(SUM(e.debit), 0)  - COALESCE(SUM(e.credit), 0)
-            ELSE COALESCE(SUM(e.credit), 0) - COALESCE(SUM(e.debit), 0)
-       END AS balance
-FROM accounts a
-LEFT JOIN ledger_entries e ON e.account_id = a.id
-GROUP BY a.id
-ORDER BY a.tenant_id, a.name;
+    SELECT a.tenant_id, a.name, a.type, a.currency,
+        COALESCE(SUM(e.debit), 0)  AS debits,
+        COALESCE(SUM(e.credit), 0) AS credits,
+        CASE WHEN a.type IN ('ASSET', 'EXPENSE')
+                THEN COALESCE(SUM(e.debit), 0)  - COALESCE(SUM(e.credit), 0)
+                ELSE COALESCE(SUM(e.credit), 0) - COALESCE(SUM(e.debit), 0)
+        END AS balance
+    FROM accounts a
+    LEFT JOIN ledger_entries e ON e.account_id = a.id
+    GROUP BY a.id
+    ORDER BY a.tenant_id, a.name;
 
 CREATE UNIQUE INDEX idx_mv_trial_balance  ON mv_trial_balance  (tenant_id, name);
 
-REFRESH MATERIALIZED VIEW CONCURRENTLY mv_trial_balance ;
-SELECT * FROM mv_trial_balance;
+--REFRESH MATERIALIZED VIEW CONCURRENTLY mv_trial_balance ;
+--SELECT * FROM mv_trial_balance;
 
 
-/*
-account_balance_projection
-Ran after every insert 
-*/
+-- ===========================
+-- account_balance_projection
+-- Ran after every insert 
+-- =============================
 CREATE TABLE account_balance_projection (
     tenant_id    VARCHAR(64) NOT NULL REFERENCES tenants(id),
     account_id   UUID        NOT NULL REFERENCES accounts(id),
@@ -314,7 +321,9 @@ FOR EACH ROW EXECUTE FUNCTION apply_entry_to_projection();
 
 
 
-
+-- ==============================================
+-- Reverse a journal entry transaction
+-- =============================================
 CREATE OR REPLACE FUNCTION fn_reverse(
     p_tenant_id         VARCHAR(64),
    -- p_account_id        UUID,
@@ -382,7 +391,9 @@ END;
 $$;
 
 
-
+-- ================================================
+-- Returns a transactions and its journal entries
+-- ===============================================
 CREATE OR REPLACE FUNCTION fn_get_transaction(
     p_tenant_id VARCHAR(64),
     p_entry_id  VARCHAR(255)
@@ -464,6 +475,10 @@ SELECT * FROM fn_reverse(
     'f0000000-0000-0000-0000-000000000001',
     'bank rejected the withdrawal');
 */
+
+-- ============================
+--- Returns an account balance 
+-- =============================
 CREATE OR REPLACE FUNCTION fn_get_balance(
     p_tenant_id  VARCHAR(64),
     p_account_id VARCHAR(64),
@@ -534,6 +549,10 @@ BEGIN
 END;
 $$;
 
+
+-- ===============================================
+-- Return all the accounts belonging to a tenant
+-- ==============================================
 CREATE OR REPLACE FUNCTION fn_get_accounts(
     p_tenant_id VARCHAR(64),
     p_type      account_type DEFAULT NULL,
@@ -571,7 +590,9 @@ AS $$
 $$;
 
 
-
+-- ===========================
+-- Post entries to the ledger
+-- ==========================
 CREATE OR REPLACE FUNCTION post_ledger (
     p_tenant_id VARCHAR(64),
     p_memo VARCHAR(512),
